@@ -34,6 +34,8 @@ use function str_starts_with;
 use function strlen;
 use function strpos;
 
+use const PHP_INT_MAX;
+
 /**
  * An immutable big number value. Every operation returns a new instance. Results are truncated (not rounded)
  * to the scale of the number the operation is invoked on. Use round() to round explicitly.
@@ -199,20 +201,36 @@ final readonly class BigNumber implements Stringable
      *
      * @param int|string $exponent The exponent. Should be an integer (or an int-string, which may be negative).
      *
-     * @throws InvalidExponentException Thrown when the exponent is not an integer.
+     * @throws InvalidExponentException Thrown when the exponent is not an integer or is out of range.
+     * @throws DivisionByZeroException Thrown when zero is raised to a negative power.
      */
     public function pow(int|string $exponent): self
     {
-        $digits = ltrim((string)$exponent, '-');
-        if (strlen((string)$exponent) - strlen($digits) > 1 || $digits === '' || !ctype_digit($digits)) {
+        $power = (string)$exponent;
+        $digits = ltrim($power, '-');
+        if (strlen($power) - strlen($digits) > 1 || $digits === '' || !ctype_digit($digits)) {
             throw new InvalidExponentException(sprintf(
                 'Invalid exponent "%s" provided. Only integers are allowed.',
-                $exponent,
+                $power,
             ));
         }
 
-        $power = (string)$exponent;
         assert(is_numeric($power));
+
+        // bcpow() throws a ValueError for an exponent that does not fit in an int.
+        if (bccomp($digits, (string)PHP_INT_MAX) === 1) {
+            throw new InvalidExponentException(sprintf(
+                'Invalid exponent "%s" provided. Should be between %d and %d.',
+                $power,
+                -PHP_INT_MAX,
+                PHP_INT_MAX,
+            ));
+        }
+
+        // bcpow() throws a native DivisionByZeroError here, which is not a BigNumberException.
+        if ($power !== $digits && !self::isZero($digits) && self::isZero($this->value)) {
+            throw new DivisionByZeroException('Cannot raise zero to a negative power.');
+        }
 
         return new self(bcpow($this->value, $power, $this->scale), $this->scale);
     }
